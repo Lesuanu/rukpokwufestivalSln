@@ -1,0 +1,65 @@
+name: Deploy .NET Lambda
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    env:
+      DOTNET_VERSION: '10.0.x'
+      PROJECT_PATH: rukpokwufestivalapi/rukpokwufestivalapi.csproj
+      PROJECT_DIR: rukpokwufestivalapi
+      LAMBDA_NAME: rukpokwufestival
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Lambda Tools
+        run: |
+          dotnet tool install -g Amazon.Lambda.Tools
+          echo "$HOME/.dotnet/tools" >> $GITHUB_PATH
+
+      - name: Restore
+        run: dotnet restore $PROJECT_PATH
+
+      - name: Build
+        run: dotnet build $PROJECT_PATH --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test --configuration Release --no-build
+        continue-on-error: false
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Deploy Lambda
+        run: |
+          dotnet lambda deploy-function $LAMBDA_NAME \
+            --project-location $PROJECT_DIR \
+            --function-handler rukpokwufestivalapi \
+            --configuration Release \
+            --framework net10.0 \
+            
+
+
+
+
+
+

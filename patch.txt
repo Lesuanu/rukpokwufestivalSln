@@ -1,0 +1,5 @@
+*** Update File: rukpokwufestivalapi\Infrastructure\DynamoDb\Repositories\UserRepository.cs
+@@
+-            var results = await _context.ScanAsync<ApplicationUser>(conditions).GetRemainingAsync();
++            var results = await _context.ScanAsync<ApplicationUser>(conditions, operationConfig).GetRemainingAsync();
+*** End Patch
