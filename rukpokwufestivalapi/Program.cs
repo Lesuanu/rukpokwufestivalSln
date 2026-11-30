@@ -190,7 +190,11 @@ builder.Services.AddCors(options =>
             policy.WithOrigins(
                         "http://localhost:4200",
                         "https://fir-demo-3fbee.web.app",
-                        "https://fir-demo-3fbee.firebaseapp.com") // my Firebase URL
+                        "https://fir-demo-3fbee.firebaseapp.com",
+                        "https://rufest.org",
+                        "https://web.app",
+                        "https://www.rufest.org"
+                    ) 
                   .AllowAnyHeader()
                   .AllowAnyMethod();
         });
