@@ -55,7 +55,7 @@ jobs:
             --project-location $PROJECT_DIR \
             --function-handler rukpokwufestivalapi \
             --configuration Release \
-            --framework net10.0 \
+            --framework net10.0 
             
 
 
