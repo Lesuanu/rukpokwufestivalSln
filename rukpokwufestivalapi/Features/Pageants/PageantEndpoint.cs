@@ -231,7 +231,7 @@ public static class PageantEndpoints
                             ContentType = file.ContentType
                         });
 
-                        urls.Add($"https://{bucketName}.s3.{region}:/{key}"); //changed // to :/ to fix the url format
+                        urls.Add($"https://{bucketName}.s3.{region}.amazonaws.com/{key}"); //changed // to :/ to fix the url format
                     }
 
                     return Results.Ok(new { urls });
