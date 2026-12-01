@@ -9,6 +9,7 @@ using rukpokwufestivalapi.Features.Pageants.DeleteApplication;
 using rukpokwufestivalapi.Features.Pageants.GetApplications;
 using rukpokwufestivalapi.Features.Pageants.PostApplication;
 using rukpokwufestivalapi.Features.Pageants.UpdateApplication;
+using rukpokwufestivalapi.Features.Pageants.VoteContestant;
 using System.Security.Claims;
 
 namespace rukpokwufestivalapi.Features.Pageants;
@@ -199,8 +200,8 @@ public static class PageantEndpoints
         .DisableAntiforgery()
         .RequireAuthorization(policy => policy.RequireRole("PERFORMER", "Performer"))
         .WithName("UploadApplicantPhotos");
-        */
 
+        
         group.MapPost("/upload", async (
             HttpRequest httpRequest,
             [FromServices] IAmazonS3 s3Client,
@@ -222,6 +223,7 @@ public static class PageantEndpoints
 
                         var key = $"applications/{Guid.NewGuid()}{ext}";
 
+
                         await using var stream = file.OpenReadStream();
                         await s3Client.PutObjectAsync(new PutObjectRequest
                         {
@@ -236,6 +238,63 @@ public static class PageantEndpoints
 
                     return Results.Ok(new { urls });
                 })
+        .DisableAntiforgery()
+        .RequireAuthorization(policy => policy.RequireRole("PERFORMER", "Performer"))
+        .WithName("UploadApplicantPhotos");
+        */
+
+        group.MapPost("/upload", async (
+            HttpRequest httpRequest,
+            [FromServices] IAmazonS3 s3Client,
+            IWebHostEnvironment env,
+            IConfiguration config) =>
+        {
+            if (!httpRequest.HasFormContentType || httpRequest.Form.Files.Count == 0)
+                return Results.BadRequest(new { message = "No files uploaded." });
+
+            var allowed = new[] { ".jpg", ".jpeg", ".png", ".webp", ".avif" };
+            var urls = new List<string>();
+
+            foreach (var file in httpRequest.Form.Files)
+            {
+                var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+                if (!allowed.Contains(ext))
+                    return Results.BadRequest(new { message = $"Unsupported file type: {ext}" });
+
+                var fileName = $"{Guid.NewGuid()}{ext}";
+
+                if (env.IsDevelopment())
+                {
+                    // Save locally to wwwroot/uploads/applications during Development
+                    var webRoot = env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+                    var folder = Path.Combine(webRoot, "uploads", "applications");
+                    Directory.CreateDirectory(folder);
+
+                    await using var fs = new FileStream(Path.Combine(folder, fileName), FileMode.Create);
+                    await file.CopyToAsync(fs);
+                    urls.Add($"{httpRequest.Scheme}://{httpRequest.Host}/uploads/applications/{fileName}");
+                }
+                else
+                {
+                    // Upload to Amazon S3 in Production (Lambda)
+                    var bucketName = config["AWS:S3BucketName"] ?? "rukpokwu-festival-uploads";
+                    var region = config["AWS:Region"] ?? "us-east-1";
+                    var key = $"applications/{fileName}";
+
+                    await using var stream = file.OpenReadStream();
+                    await s3Client.PutObjectAsync(new PutObjectRequest
+                    {
+                        BucketName = bucketName,
+                        Key = key,
+                        InputStream = stream,
+                        ContentType = file.ContentType
+                    });
+                    urls.Add($"https://{bucketName}.s3.{region}.amazonaws.com/{key}");
+                }
+            }
+
+            return Results.Ok(new { urls });
+        })
         .DisableAntiforgery()
         .RequireAuthorization(policy => policy.RequireRole("PERFORMER", "Performer"))
         .WithName("UploadApplicantPhotos");
@@ -275,5 +334,63 @@ public static class PageantEndpoints
         })
             .AllowAnonymous()
             .WithName("GetPublicContestants");
+
+        // GET /api/pageant/contestants/{id} (Public: Dedicated Contestant Profile Page)
+        group.MapGet("/contestants/{id}", async ([FromRoute] string id, [FromServices] IDynamoDBContext dbContext) =>
+        {
+            var a = await dbContext.LoadAsync<PageantApplication>(id);
+            if (a is null) return Results.NotFound(new { message = "Contestant not found." });
+
+            var initials = string.Concat(
+                a.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(p => char.ToUpperInvariant(p[0]))
+                    .Take(2));
+
+            return Results.Ok(new
+            {
+                id = a.Id,
+                name = a.FullName,
+                initial = string.IsNullOrEmpty(initials) ? "C" : initials,
+                age = a.Age,
+                title = a.Category,
+                category = a.Category,
+                description = a.Statement,
+                votes = a.Votes,
+                color = "#8c426d",
+                images = a.Images,
+                gallery = a.Images,
+                submittedAt = a.SubmittedAt
+            });
+        })
+        .AllowAnonymous()
+        .WithName("GetPublicContestantById");
+
+        // POST /api/pageant/contestants/{id}/vote
+        group.MapPost("/contestants/{id}/vote", async (
+            [FromRoute] string id,
+            [FromBody] VoteContestantRequest request,
+            [FromServices] IValidator<VoteContestantRequest> validator,
+            [FromServices] VoteContestantHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            var validationResult = await validator.ValidateAsync(request, cancellationToken);
+            if (!validationResult.IsValid)
+            {
+                return Results.ValidationProblem(validationResult.ToDictionary());
+            }
+
+            var result = await handler.HandleAsync(id, request, cancellationToken);
+
+            if (!result.IsSuccess)
+            {
+                return Results.Json(new { message = result.ErrorMessage }, statusCode: result.StatusCode);
+            }
+
+            return Results.Ok(result.Data);
+        })
+        .AllowAnonymous()
+        .WithName("VoteContestant");
+
+
     }
 }

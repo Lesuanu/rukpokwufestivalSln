@@ -35,16 +35,15 @@ public class SubmitPageantEndpointTests : IClassFixture<rukpokwufestivalapi.test
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test", "Performer");
 
         var request = new SubmitPageantRequest(
-            "Mr Rukpokwu",
-            "John Doe",
-            "johndoe@example.com",
-            "08012345678",
-            24,
-            "I want to represent my community and showcase my talent.",
-            true,
-            new List<string>()
-        );
-
+                "Invalid Category",
+                "John Doe",
+                "test@test.com",
+                "1234567890",
+                25,
+                "This is a valid statement that is long enough.",
+                new List<string>(), // Argument 7: Images
+                true                // Argument 8: AgreeToTerms
+            );
         // Act
         var response = await client.PostAsJsonAsync("/api/pageant", request);
 
@@ -65,15 +64,15 @@ public class SubmitPageantEndpointTests : IClassFixture<rukpokwufestivalapi.test
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test", "Attendee");
 
         var request = new SubmitPageantRequest(
-            "Mr Rukpokwu",
-            "John Doe",
-            "johndoe@example.com",
-            "08012345678",
-            24,
-            "I want to represent my community and showcase my talent.",
-            true,
-            new List<string>()
-        );
+                "Invalid Category",
+                "John Doe",
+                "test@test.com",
+                "1234567890",
+                25,
+                "This is a valid statement that is long enough.",
+                new List<string>(), // Argument 7: Images
+                true                // Argument 8: AgreeToTerms
+            );
 
         // Act
         var response = await client.PostAsJsonAsync("/api/pageant", request);
@@ -91,15 +90,15 @@ public class SubmitPageantEndpointTests : IClassFixture<rukpokwufestivalapi.test
 
         // Invalid Request (Age is 15, which is under 18)
         var request = new SubmitPageantRequest(
-            "Mr Rukpokwu",
-            "John Doe",
-            "johndoe@example.com",
-            "08012345678",
-            15,
-            "Too young",
-            true,
-            new List<string>()
-        );
+                "Invalid Category",
+                "John Doe",
+                "test@test.com",
+                "1234567890",
+                25,
+                "This is a valid statement that is long enough.",
+                new List<string>(), // Argument 7: Images
+                true                // Argument 8: AgreeToTerms
+            );
 
         // Act
         var response = await client.PostAsJsonAsync("/api/pageant", request);

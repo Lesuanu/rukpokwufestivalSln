@@ -25,6 +25,7 @@ using rukpokwufestivalapi.Features.Pageants.DeleteApplication;
 using rukpokwufestivalapi.Features.Pageants.GetApplications;
 using rukpokwufestivalapi.Features.Pageants.PostApplication;
 using rukpokwufestivalapi.Features.Pageants.UpdateApplication;
+using rukpokwufestivalapi.Features.Pageants.VoteContestant;
 using rukpokwufestivalapi.Infrastructure.Authentication;
 using Stripe;
 using System.Runtime.Intrinsics.X86;
@@ -179,6 +180,10 @@ builder.Services.AddScoped<GetPageantApplicationsHandler>();
 builder.Services.AddScoped<UpdatePageantApplicationHandler>();
 builder.Services.AddScoped<DeletePageantApplicationHandler>();
 builder.Services.AddScoped<PageantEditionHandler>();
+builder.Services.AddHttpClient();
+builder.Services.AddScoped<VoteContestantHandler>();
+builder.Services.AddScoped<IValidator<VoteContestantRequest>, VoteContestantValidator>();
+
 
 
 
