@@ -1,7 +1,7 @@
 <Solution>
   <Folder Name="/.github/" />
   <Folder Name="/.github/workflows/">
-    <File Path="dotnet-deploy.yml" />
+    <File Path="dotnet-lambda.yml" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Dockerfile" />
