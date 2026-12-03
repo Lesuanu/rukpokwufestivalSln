@@ -31,11 +31,12 @@ public class RegisterHandler : IRegisterHandler
         }
 
         // Validate and normalize the requested role
-        var allowedRoles = new[] { "Attendee", "Performer", "Organizer", "Vendor", "Volunteer" };
+        var allowedRoles = new[] { "Attendee", "Performer", "Vendor", "Volunteer" };
         var assignedRole = !string.IsNullOrWhiteSpace(request.Role) &&
                            allowedRoles.Contains(request.Role, StringComparer.OrdinalIgnoreCase)
             ? allowedRoles.First(r => r.Equals(request.Role, StringComparison.OrdinalIgnoreCase))
             : "Attendee";
+
 
         var newUser = new ApplicationUser
         {
@@ -46,7 +47,7 @@ public class RegisterHandler : IRegisterHandler
             FirstName = request.FirstName,
             LastName = request.LastName,
             PhoneNumber = request.PhoneNumber,
-            Role = assignedRole // <-- Set the Role property on ApplicationUser
+            Role = assignedRole 
         };
 
         var result = await _userManager.CreateAsync(newUser, request.Password);

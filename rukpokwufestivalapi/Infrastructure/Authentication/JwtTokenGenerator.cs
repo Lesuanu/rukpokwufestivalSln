@@ -33,11 +33,20 @@ namespace Infrastructure.Authentication
             var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
             var credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
 
+            var displayFirstName = !string.IsNullOrWhiteSpace(user.FirstName)
+                ? user.FirstName.Trim()
+                : (user.Email?.Split('@')[0] ?? "Member");
+
+            var displayFullName = !string.IsNullOrWhiteSpace($"{user.FirstName} {user.LastName}".Trim())
+                ? $"{user.FirstName} {user.LastName}".Trim()
+                : displayFirstName;
+
             var claims = new List<Claim>
             {
                 new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
                 new Claim(JwtRegisteredClaimNames.Email, user.Email ?? string.Empty),
-                new Claim(JwtRegisteredClaimNames.Name, $"{user.FirstName} {user.LastName}"),
+                new Claim(JwtRegisteredClaimNames.Name, $"{user.FirstName} {user.LastName}".Trim()),
+                new Claim(JwtRegisteredClaimNames.GivenName, user.FirstName ?? string.Empty),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new Claim(ClaimTypes.Email, user.Email ?? string.Empty)

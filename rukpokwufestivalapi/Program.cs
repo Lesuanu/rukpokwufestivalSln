@@ -2,6 +2,7 @@ using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.DataModel;
 using Amazon.Runtime;
 using Application.Features.Authentication;
+using Application.Features.Authentication.PromoteOrganizer;
 using Domain.Entities;
 using FluentValidation;
 using Infrastructure.Authentication;
@@ -183,6 +184,9 @@ builder.Services.AddScoped<PageantEditionHandler>();
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<VoteContestantHandler>();
 builder.Services.AddScoped<IValidator<VoteContestantRequest>, VoteContestantValidator>();
+builder.Services.AddScoped<PromoteOrganizerHandler>();
+builder.Services.AddScoped<IValidator<PromoteOrganizerRequest>, PromoteOrganizerValidator>();
+
 
 
 

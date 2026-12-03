@@ -1,27 +1,7 @@
-﻿
-using Amazon.DynamoDBv2.DataModel;
+﻿using Amazon.DynamoDBv2.DataModel;
 using Microsoft.AspNetCore.Identity;
 using rukpokwufestivalapi.Models;
-/*
-namespace Domain.Entities
-{
-    public class ApplicationUser : IdentityUser
-    {
-        // Add custom properties
-        public string FirstName { get; set; } = string.Empty;
-        public string LastName { get; set; } = string.Empty;
-        public DateTime CreatedAt { get; set; }
-        public DateTime? UpdatedAt { get; set; }
-        public bool IsActive { get; set; } = true;
-        public string? RefreshToken { get; set; }
-        public DateTime? RefreshTokenExpiryTime { get; set; }
 
-        // Navigation properties for your domain
-        public List<Festival> CreatedFestivals { get; set; } = new();
-        public List<Ticket> Tickets { get; set; } = new();
-    }
-}
-*/
 
 namespace Domain.Entities
 {

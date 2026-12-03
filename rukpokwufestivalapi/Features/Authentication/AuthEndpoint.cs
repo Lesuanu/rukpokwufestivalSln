@@ -1,7 +1,9 @@
 ﻿// Features/Authentication/AuthEndpoints.cs
 using Application.Features.Authentication;
+using Application.Features.Authentication.PromoteOrganizer;
 using Application.Features.Authentication.RefreshToken;
 using Application.Features.Authentication.Register;
+using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
 using rukpokwufestivalapi.Features.Authentication.Login;
 using System.Security.Claims;
@@ -150,6 +152,24 @@ namespace rukpokwufestivalapi.Features.Authentication
             .WithTags("Authentication")
             .Produces<AuthServiceResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized);
+
+            // POST /api/auth/promote-organizer
+            group.MapPost("/promote-organizer", async (
+                [FromBody] PromoteOrganizerRequest request,
+                [FromServices] IValidator<PromoteOrganizerRequest> validator,
+                [FromServices] PromoteOrganizerHandler handler) =>
+            {
+                var validation = await validator.ValidateAsync(request);
+                if (!validation.IsValid)
+                {
+                    return Results.ValidationProblem(validation.ToDictionary());
+                }
+
+                var (statusCode, body) = await handler.HandleAsync(request);
+                return Results.Json(body, statusCode: statusCode);
+            })
+            .AllowAnonymous()
+            .WithName("PromoteOrganizer");
         }
     }
 }

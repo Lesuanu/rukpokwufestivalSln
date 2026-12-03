@@ -149,7 +149,14 @@ namespace Application.Features.Authentication
                 throw new UnauthorizedAccessException("Invalid credentials");
             }
 
-            var roles = await _userManager.GetRolesAsync(user);
+            var identityRoles = await _userManager.GetRolesAsync(user);
+            var roles = (user.Roles ?? new List<string>())
+                        .Union(identityRoles, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+            if (roles.Count == 0)
+            {
+                roles.Add("Attendee");
+            }
             var token = _jwtTokenGenerator.GenerateToken(user, roles);
             var refreshToken = GenerateRefreshToken();
 
