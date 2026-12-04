@@ -278,7 +278,8 @@ public static class PageantEndpoints
                 {
                     // Upload to Amazon S3 in Production (Lambda)
                     var bucketName = config["AWS:S3BucketName"] ?? "rukpokwu-festival-uploads";
-                    var region = config["AWS:Region"] ?? "us-east-1";
+                    var cloudFrontDomain = config["AWS:CloudFrontDomain"] ?? "https://d1ehixyfplgcrv.cloudfront.net/";
+                    //var region = config["AWS:Region"] ?? "us-east-1";
                     var key = $"applications/{fileName}";
 
                     await using var stream = file.OpenReadStream();
@@ -287,9 +288,14 @@ public static class PageantEndpoints
                         BucketName = bucketName,
                         Key = key,
                         InputStream = stream,
-                        ContentType = file.ContentType
+                        ContentType = file.ContentType,
+                        Headers =
+                        {
+                            CacheControl = "public, max-age=31536000, immutable"
+                        }
                     });
-                    urls.Add($"https://{bucketName}.s3.{region}.amazonaws.com/{key}");
+                    //urls.Add($"https://{bucketName}.s3.{region}.amazonaws.com/{key}");
+                    urls.Add($"{cloudFrontDomain.TrimEnd('/')}/{key}");
                 }
             }
 
