@@ -1,4 +1,5 @@
 ﻿using Amazon.DynamoDBv2.DataModel;
+using Amazon.DynamoDBv2.DocumentModel;
 using Amazon.S3;
 using Amazon.S3.Model;
 using FluentValidation;
@@ -10,9 +11,51 @@ using rukpokwufestivalapi.Features.Pageants.GetApplications;
 using rukpokwufestivalapi.Features.Pageants.PostApplication;
 using rukpokwufestivalapi.Features.Pageants.UpdateApplication;
 using rukpokwufestivalapi.Features.Pageants.VoteContestant;
+using System.IdentityModel.Tokens.Jwt;
+using System.Reflection.Metadata;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace rukpokwufestivalapi.Features.Pageants;
+
+public record UpdateMyApplicationRequest(
+    string? Category,
+    string? Phone,
+    int Age,
+    string? Statement,
+    string? Title,
+    string? Hometown,
+    string? Talent,
+    string? Quote,
+    string? SocialHandle,
+    string? Education,
+    List<string>? Images,
+    List<string>? Gallery
+);
+
+public class UpdateContestantDto
+{
+    public string? FullName { get; set; }
+    public int? Age { get; set; }
+    public string? Category { get; set; }
+    public string? Title { get; set; }
+    public string? Description { get; set; } // Maps to PageantApplication.Statement
+    public string? Color { get; set; }
+    public string? Hometown { get; set; }
+    public string? Education { get; set; }
+    public string? Talent { get; set; }
+    public string? SocialHandle { get; set; }
+    public string? Quote { get; set; }
+
+    // Existing photo URLs the contestant kept (omitted ones are removed)
+    public List<string>? ExistingImages { get; set; }
+    public List<string>? ExistingGallery { get; set; }
+
+    // Newly uploaded files from <input type="file" multiple>
+    public List<IFormFile>? NewImages { get; set; }
+    public List<IFormFile>? NewGallery { get; set; }
+}
+
 
 public static class PageantEndpoints
 {
@@ -251,12 +294,23 @@ public static class PageantEndpoints
         {
             if (!httpRequest.HasFormContentType || httpRequest.Form.Files.Count == 0)
                 return Results.BadRequest(new { message = "No files uploaded." });
+            const int maxFiles = 5;
+            const long maxFileSizeBytes = 5 * 1024 * 1024; // 
+
+            if (httpRequest.Form.Files.Count > maxFiles)
+                return Results.BadRequest(new { message = $"You can upload a maximum of {maxFiles} photos at once." });
 
             var allowed = new[] { ".jpg", ".jpeg", ".png", ".webp", ".avif" };
             var urls = new List<string>();
 
             foreach (var file in httpRequest.Form.Files)
             {
+                if (file.Length == 0)
+                    return Results.BadRequest(new { message = $"File \"{file.FileName}\" is empty." });
+
+                if (file.Length > maxFileSizeBytes)
+                    return Results.BadRequest(new { message = $"File \"{file.FileName}\" exceeds the 5MB maximum size limit." });
+
                 var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
                 if (!allowed.Contains(ext))
                     return Results.BadRequest(new { message = $"Unsupported file type: {ext}" });
@@ -352,20 +406,37 @@ public static class PageantEndpoints
                     .Select(p => char.ToUpperInvariant(p[0]))
                     .Take(2));
 
+            if (string.IsNullOrWhiteSpace(a.ContestantNumber))
+            {
+                var allApps = await dbContext.ScanAsync<PageantApplication>(new List<ScanCondition>()).GetRemainingAsync();
+                var maxNum = allApps
+                    .Select(a => new string((a.ContestantNumber ?? "").Where(char.IsDigit).ToArray()))
+                    .Select(d => int.TryParse(d, out var n) ? n : 0)
+                    .DefaultIfEmpty(0)
+                    .Max();
+                a.ContestantNumber = $"RUF-{(maxNum + 1):D3}";
+            }
+
             return Results.Ok(new
             {
                 id = a.Id,
+                userId = a.UserId, // <-- Used by Angular to check if logged-in user owns this profile
                 name = a.FullName,
-                initial = string.IsNullOrEmpty(initials) ? "C" : initials,
+                initial = string.IsNullOrWhiteSpace(a.FullName) ? "C" : initials,
                 age = a.Age,
-                title = a.Category,
-                category = a.Category,
+                title = a.Title ?? $"{a.Category} Contestant",
                 description = a.Statement,
                 votes = a.Votes,
-                color = "#8c426d",
                 images = a.Images,
-                gallery = a.Images,
-                submittedAt = a.SubmittedAt
+                gallery = a.Gallery,
+                category = a.Category,
+                contestantNumber = a.ContestantNumber,
+                hometown = a.Hometown,
+                education = a.Education,
+                talent = a.Talent,
+                socialHandle = a.SocialHandle,
+                quote = a.Quote,
+                
             });
         })
         .AllowAnonymous()
@@ -397,6 +468,251 @@ public static class PageantEndpoints
         .AllowAnonymous()
         .WithName("VoteContestant");
 
+        group.MapGet("/my-application", async (
+            ClaimsPrincipal user,
+            [FromServices] IDynamoDBContext dbContext) =>
+            {
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier)
+                         ?? user.FindFirstValue(JwtRegisteredClaimNames.Sub);
+
+            if (string.IsNullOrEmpty(userId))
+                return Results.Unauthorized();
+
+            var conditions = new List<ScanCondition>
+            {
+             new ScanCondition(nameof(PageantApplication.UserId), ScanOperator.Equal, userId)
+            };
+
+            var existing = (await dbContext.ScanAsync<PageantApplication>(conditions).GetRemainingAsync())
+                .FirstOrDefault();
+
+            return existing is null
+                ? Results.NotFound()
+                : Results.Ok(existing);
+        })
+        .RequireAuthorization(policy => policy.RequireRole("Performer", "PERFORMER"))
+        .WithName("GetMyPageantApplication");
+
+
+        group.MapPut("/my-application", async (
+            [FromBody] UpdateMyApplicationRequest request,
+            ClaimsPrincipal user,
+            [FromServices] IDynamoDBContext dbContext) =>
+                {
+                    var userId = user.FindFirstValue(ClaimTypes.NameIdentifier)
+                                 ?? user.FindFirstValue(JwtRegisteredClaimNames.Sub);
+
+                    if (string.IsNullOrEmpty(userId))
+                        return Results.Unauthorized();
+
+                    var conditions = new List<ScanCondition>
+            {
+                new ScanCondition(nameof(PageantApplication.UserId), ScanOperator.Equal, userId)
+            };
+
+                    var existing = (await dbContext.ScanAsync<PageantApplication>(conditions).GetRemainingAsync())
+                        .FirstOrDefault();
+
+                    if (existing is null)
+                        return Results.NotFound(new { message = "No application found to update." });
+
+                    existing.Category = string.IsNullOrWhiteSpace(request.Category) ? existing.Category : request.Category;
+                    existing.Phone = string.IsNullOrWhiteSpace(request.Phone) ? existing.Phone : request.Phone;
+                    existing.Age = request.Age > 0 ? request.Age : existing.Age;
+                    existing.Statement = string.IsNullOrWhiteSpace(request.Statement) ? existing.Statement : request.Statement;
+
+                    existing.Title = request.Title?.Trim();
+                    existing.Hometown = request.Hometown?.Trim();
+                    existing.Talent = request.Talent?.Trim();
+                    existing.Quote = request.Quote?.Trim();
+                    existing.SocialHandle = request.SocialHandle?.Trim();
+                    existing.Education = request.Education?.Trim();
+
+                    if (request.Images is { Count: > 0 })
+                        existing.Images = request.Images;
+
+                    if (request.Gallery is { Count: > 0 })
+                        existing.Gallery = request.Gallery;
+
+                    await dbContext.SaveAsync(existing);
+
+                    return Results.Ok(new
+                    {
+                        message = "Your contestant profile has been updated.",
+                        application = existing
+                    });
+                })
+        .RequireAuthorization(policy => policy.RequireRole("Performer", "PERFORMER"))
+        .WithName("UpdateMyPageantApplication");
+
+        group.MapPut("/contestants/{id}", async (
+        [FromRoute] string id,
+        [FromForm] UpdateContestantDto dto,
+        ClaimsPrincipal user,
+        [FromServices] IDynamoDBContext dbContext,
+        [FromServices] IAmazonS3 s3Client,
+        IWebHostEnvironment env,
+        IConfiguration config,
+        HttpRequest httpRequest) =>
+            {
+                // 1. Verify authenticated user
+                var currentUserId = user.FindFirstValue(ClaimTypes.NameIdentifier)
+                                    ?? user.FindFirstValue(JwtRegisteredClaimNames.Sub);
+
+                if (string.IsNullOrWhiteSpace(currentUserId))
+                    return Results.Unauthorized();
+
+                // 2. Load contestant record from DynamoDB
+                var contestant = await dbContext.LoadAsync<PageantApplication>(id);
+                if (contestant is null)
+                    return Results.NotFound(new { message = "Contestant not found." });
+
+                // 3. Enforce ownership (allow Organizer override if desired)
+                var isOwner = string.Equals(contestant.UserId, currentUserId, StringComparison.Ordinal);
+                var isOrganizer = user.IsInRole("Organizer") || user.IsInRole("ORGANIZER");
+                if (!isOwner && !isOrganizer)
+                    return Results.Forbid();
+
+                // 4. Helper to upload new image files (local in Dev, S3 + CloudFront in Prod)
+                var allowedExts = new[] { ".jpg", ".jpeg", ".png", ".webp", ".avif" };
+
+                async Task<List<string>> UploadFilesAsync(List<IFormFile>? files)
+                {
+                    var uploadedUrls = new List<string>();
+                    if (files is null || files.Count == 0) return uploadedUrls;
+
+                    var bucketName = config["AWS:S3BucketName"] ?? "rukpokwu-festival-uploads";
+                    var cloudFrontDomain = (config["AWS:CloudFrontDomain"] ?? "https://cloudfront.net").TrimEnd('/');
+
+                    foreach (var file in files)
+                    {
+                        if (file.Length == 0) continue;
+
+                        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+                        if (!allowedExts.Contains(ext))
+                            throw new InvalidOperationException($"Unsupported file type: {ext}");
+
+                        var fileName = $"{Guid.NewGuid()}{ext}";
+
+                        if (env.IsDevelopment())
+                        {
+                            var webRoot = env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+                            var folder = Path.Combine(webRoot, "uploads", "applications");
+                            Directory.CreateDirectory(folder);
+
+                            await using var fs = new FileStream(Path.Combine(folder, fileName), FileMode.Create);
+                            await file.CopyToAsync(fs);
+                            uploadedUrls.Add($"{httpRequest.Scheme}://{httpRequest.Host}/uploads/applications/{fileName}");
+                        }
+                        else
+                        {
+                            var key = $"applications/{fileName}";
+                            await using var stream = file.OpenReadStream();
+                            await s3Client.PutObjectAsync(new PutObjectRequest
+                            {
+                                BucketName = bucketName,
+                                Key = key,
+                                InputStream = stream,
+                                ContentType = file.ContentType,
+                                Headers = { CacheControl = "public, max-age=31536000, immutable" }
+                            });
+                            uploadedUrls.Add($"{cloudFrontDomain}/{key}");
+                        }
+                    }
+
+                    return uploadedUrls;
+                }
+
+                // 5. Merge kept existing photos + newly uploaded photos
+                List<string> newImageUrls;
+                List<string> newGalleryUrls;
+                try
+                {
+                    newImageUrls = await UploadFilesAsync(dto.NewImages);
+                    newGalleryUrls = await UploadFilesAsync(dto.NewGallery);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.BadRequest(new { message = ex.Message });
+                }
+
+
+
+                var keptImages = NormalizeUrlList(dto.ExistingImages);
+                contestant.Images = keptImages.Concat(newImageUrls).ToList();
+
+                var keptGallery = NormalizeUrlList(dto.ExistingGallery);
+                contestant.Gallery = keptGallery.Concat(newGalleryUrls).ToList();
+
+                // 6. Update editable profile fields (Votes, Id, UserId, Status stay protected)
+                if (!string.IsNullOrWhiteSpace(dto.FullName)) contestant.FullName = dto.FullName.Trim();
+                if (dto.Age is > 0) contestant.Age = dto.Age.Value;
+                if (!string.IsNullOrWhiteSpace(dto.Category)) contestant.Category = dto.Category.Trim();
+                if (dto.Title is not null) contestant.Title = dto.Title.Trim();
+                if (dto.Description is not null) contestant.Statement = dto.Description.Trim();
+                //if (!string.IsNullOrWhiteSpace(dto.Color)) contestant.Color = dto.Color.Trim();
+                if (dto.Hometown is not null) contestant.Hometown = dto.Hometown.Trim();
+                if (dto.Education is not null) contestant.Education = dto.Education.Trim();
+                if (dto.Talent is not null) contestant.Talent = dto.Talent.Trim();
+                if (dto.SocialHandle is not null) contestant.SocialHandle = dto.SocialHandle.Trim();
+                if (dto.Quote is not null) contestant.Quote = dto.Quote.Trim();
+
+                await dbContext.SaveAsync(contestant);
+
+                return Results.Ok(new
+                {
+                    message = "Profile updated successfully.",
+                    contestant = new
+                    {
+                        id = contestant.Id,
+                        userId = contestant.UserId,
+                        name = contestant.FullName,
+                        age = contestant.Age,
+                        category = contestant.Category,
+                        title = contestant.Title,
+                        description = contestant.Statement,
+                        //color = contestant.Color,
+                        hometown = contestant.Hometown,
+                        education = contestant.Education,
+                        talent = contestant.Talent,
+                        socialHandle = contestant.SocialHandle,
+                        quote = contestant.Quote,
+                        images = contestant.Images,
+                        gallery = contestant.Gallery,
+                        votes = contestant.Votes
+                    }
+                });
+            })
+            .DisableAntiforgery()
+            .RequireAuthorization(policy => policy.RequireRole("Performer", "PERFORMER", "Organizer", "ORGANIZER"))
+            .WithName("UpdateContestant");
+
 
     }
+    static List<string> NormalizeUrlList(List<string>? rawList)
+    {
+        var result = new List<string>();
+        if (rawList is null) return result;
+
+        foreach (var item in rawList)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var trimmed = item.Trim();
+
+            if (trimmed.StartsWith("["))
+            {
+                var parsed = JsonSerializer.Deserialize<List<string>>(trimmed);
+                if (parsed is not null)
+                    result.AddRange(parsed.Where(u => !string.IsNullOrWhiteSpace(u)));
+            }
+            else
+            {
+                result.Add(trimmed);
+            }
+        }
+
+        return result.Distinct().ToList();
+    }
 }
+
+
