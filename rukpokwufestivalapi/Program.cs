@@ -149,9 +149,9 @@ builder.Services.AddAuthentication(options =>
         ValidateIssuerSigningKey = true,
         IssuerSigningKey = new SymmetricSecurityKey(key),
         ValidateIssuer = true,
-        ValidIssuer = jwtSettings["Issuer"],
+        ValidIssuer = builder.Configuration["JwtSettings:Issuer"] ?? "FestivalApp",
         ValidateAudience = true,
-        ValidAudience = jwtSettings["Audience"],
+        ValidAudience = builder.Configuration["JwtSettings:Audience"] ?? "FestivalAppUsers",
         ValidateLifetime = true,
         ClockSkew = TimeSpan.Zero
     };
