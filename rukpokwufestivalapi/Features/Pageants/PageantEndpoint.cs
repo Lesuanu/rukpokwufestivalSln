@@ -13,6 +13,7 @@ using rukpokwufestivalapi.Features.Pageants.UpdateApplication;
 using rukpokwufestivalapi.Features.Pageants.VoteContestant;
 using System.IdentityModel.Tokens.Jwt;
 using System.Reflection.Metadata;
+using System.Security.AccessControl;
 using System.Security.Claims;
 using System.Text.Json;
 
@@ -362,7 +363,37 @@ public static class PageantEndpoints
 
         group.MapGet("/contestants", async ([FromServices] IDynamoDBContext dbContext) =>
         {
-            var all = await dbContext.ScanAsync<PageantApplication>(new List<ScanCondition>()).GetRemainingAsync();
+            var rawAll = await dbContext.ScanAsync<PageantApplication>(new List<ScanCondition>()).GetRemainingAsync();
+            var hiddenStatuses = new[] { "Rejected", "Disqualified", "Withdrawn" };
+            var all = rawAll
+                        .Where(a => a.Id != "COUNTER_CONTESTANT_NUMBER")
+                        .Where(a => !hiddenStatuses.Contains(a.Status ?? "Pending", StringComparer.OrdinalIgnoreCase))
+                        .OrderBy(a => a.SubmittedAt)
+                        .ToList();
+            // Deduplicate and assign unique sequential RUF-001, RUF-002, RUF-003... numbers
+            var usedNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var nextSeq = 1;
+
+            foreach (var app in all)
+            {
+                if (!string.IsNullOrWhiteSpace(app.ContestantNumber) && usedNumbers.Add(app.ContestantNumber))
+                {
+                    var digits = new string(app.ContestantNumber.Where(char.IsDigit).ToArray());
+                    if (int.TryParse(digits, out var parsed) && parsed >= nextSeq)
+                        nextSeq = parsed + 1;
+                    continue;
+                }
+
+                string candidate;
+                do
+                {
+                    candidate = $"RUF-{nextSeq:D3}";
+                    nextSeq++;
+                } while (!usedNumbers.Add(candidate));
+
+                app.ContestantNumber = candidate;
+                await dbContext.SaveAsync(app);
+            }
 
             var contestants = all
                 .OrderByDescending(a => a.SubmittedAt)

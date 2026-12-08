@@ -16,6 +16,7 @@ using rukpokwufestivalapi.Domain.Authentication;
 using rukpokwufestivalapi.Domain.Repositories;
 using rukpokwufestivalapi.Features.Authentication;
 using rukpokwufestivalapi.Features.Authentication.Register;
+using rukpokwufestivalapi.Features.Authentication.Services;
 using rukpokwufestivalapi.Features.Contestants;
 using rukpokwufestivalapi.Features.Festivals;
 using rukpokwufestivalapi.Features.Festivals.CreateFestivalEvent;
@@ -153,7 +154,8 @@ builder.Services.AddAuthentication(options =>
         ValidateAudience = true,
         ValidAudience = builder.Configuration["JwtSettings:Audience"] ?? "FestivalAppUsers",
         ValidateLifetime = true,
-        ClockSkew = TimeSpan.Zero
+        //ClockSkew = TimeSpan.Zero
+        ClockSkew = TimeSpan.FromMinutes(5)
     };
 });
 
@@ -186,6 +188,7 @@ builder.Services.AddScoped<VoteContestantHandler>();
 builder.Services.AddScoped<IValidator<VoteContestantRequest>, VoteContestantValidator>();
 builder.Services.AddScoped<PromoteOrganizerHandler>();
 builder.Services.AddScoped<IValidator<PromoteOrganizerRequest>, PromoteOrganizerValidator>();
+builder.Services.AddScoped<IEmailService, SendGridEmailService>();
 
 
 

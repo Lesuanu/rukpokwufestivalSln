@@ -8,11 +8,14 @@ using Domain.Entities;
 using FluentValidation;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using rukpokwufestivalapi.Domain.Authentication;
 using rukpokwufestivalapi.Features.Authentication.Login;
+using rukpokwufestivalapi.Features.Authentication.Services;
 using Stripe.Forwarding;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Text;
 
 namespace rukpokwufestivalapi.Features.Authentication
 {
@@ -265,8 +268,150 @@ namespace rukpokwufestivalapi.Features.Authentication
                 .RequireAuthorization()
                 .WithName("RemoveUserRole");
 
-        }
-        public record AddRoleRequest(string Role);
+            group.MapPost("/change-password", async (
+                [FromBody] ChangePasswordRequest request,
+                ClaimsPrincipal principal,
+                [FromServices] UserManager<ApplicationUser> userManager) =>
+                        {
+                            if (string.IsNullOrWhiteSpace(request.CurrentPassword) || string.IsNullOrWhiteSpace(request.NewPassword))
+                            {
+                                return Results.BadRequest(new { message = "Current password and new password are required." });
+                            }
+
+                            if (request.CurrentPassword == request.NewPassword)
+                            {
+                                return Results.BadRequest(new { message = "New password must be different from your current password." });
+                            }
+
+                            var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier)
+                                         ?? principal.FindFirstValue(JwtRegisteredClaimNames.Sub);
+
+                            var user = !string.IsNullOrWhiteSpace(userId)
+                                ? await userManager.FindByIdAsync(userId)
+                                : null;
+
+                            if (user is null)
+                            {
+                                return Results.NotFound(new { message = "User not found." });
+                            }
+
+                            var result = await userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
+
+                            if (!result.Succeeded)
+                            {
+                                var errors = result.Errors.Select(e => e.Description).ToList();
+                                return Results.BadRequest(new
+                                {
+                                    message = errors.FirstOrDefault() ?? "Failed to change password.",
+                                    errors
+                                });
+                            }
+
+                            return Results.Ok(new { message = "Password changed successfully." });
+                        })
+            .RequireAuthorization()
+            .WithName("ChangePassword");
+
+
+            // 1. POST /api/auth/forgot-password
+            group.MapPost("/forgot-password", async (
+                [FromBody] ForgotPasswordRequest request,
+                [FromServices] UserManager<ApplicationUser> userManager,
+                [FromServices] IEmailService emailService, // Replace with your email sender / Amazon SES
+                IConfiguration config) =>
+            {
+                if (string.IsNullOrWhiteSpace(request.Email))
+                    return Results.BadRequest(new { message = "Email is required." });
+
+                var user = await userManager.FindByEmailAsync(request.Email.Trim());
+
+                // Always return 200 OK even if email isn't registered (prevents account enumeration)
+                if (user is null)
+                {
+                    return Results.Ok(new
+                    {
+                        message = "If an account with that email exists, a password reset link has been sent."
+                    });
+                }
+
+                var rawToken = await userManager.GeneratePasswordResetTokenAsync(user);
+                var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(rawToken));
+
+                var frontendUrl = (config["Frontend:BaseUrl"] ?? "https://rufest.org").TrimEnd('/');
+                var resetLink = $"{frontendUrl}/reset-password?email={Uri.EscapeDataString(user.Email!)}&token={encodedToken}";
+
+                /*await emailService.SendPasswordResetEmailAsync(
+                    toEmail: user.Email!,
+                    subject: "Reset Your RUFEST Password",
+                    htmlBody: $@"
+                        <div style='font-family: Arial, sans-serif; max-width: 520px; margin: auto;'>
+                            <h2 style='color: #f97316;'>Rukpokwu Festival (RUFEST)</h2>
+                            <p>Hello {user.FirstName},</p>
+                            <p>We received a request to reset your password. Click the button below to choose a new password:</p>
+                            <p style='margin: 24px 0;'>
+                                <a href='{resetLink}' style='background: #f97316; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold;'>
+                                    Reset Password
+                                </a>
+                            </p>
+                            <p style='font-size: 13px; color: #666;'>If you didn't request this, you can safely ignore this email.</p>
+                        </div>"
+                );*/
+
+                return Results.Ok(new
+                {
+                    message = "If an account with that email exists, a password reset link has been sent."
+                });
+            })
+            .AllowAnonymous()
+            .WithName("ForgotPassword");
+
+            // 2. POST /api/auth/reset-password
+            group.MapPost("/reset-password", async (
+                [FromBody] ResetPasswordRequest request,
+                [FromServices] UserManager<ApplicationUser> userManager) =>
+            {
+                if (string.IsNullOrWhiteSpace(request.Email) ||
+                    string.IsNullOrWhiteSpace(request.Token) ||
+                    string.IsNullOrWhiteSpace(request.NewPassword))
+                {
+                    return Results.BadRequest(new { message = "Email, token, and new password are required." });
+                }
+
+                var user = await userManager.FindByEmailAsync(request.Email.Trim());
+                if (user is null)
+                    return Results.BadRequest(new { message = "Invalid password reset request." });
+
+                string decodedToken;
+                try
+                {
+                    decodedToken = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(request.Token));
+                }
+                catch
+                {
+                    return Results.BadRequest(new { message = "Invalid or malformed reset token." });
+                }
+
+                var result = await userManager.ResetPasswordAsync(user, decodedToken, request.NewPassword);
+
+                if (!result.Succeeded)
+                {
+                    var errors = result.Errors.Select(e => e.Description).ToList();
+                    return Results.BadRequest(new
+                    {
+                        message = errors.FirstOrDefault() ?? "Reset link is invalid or has expired.",
+                        errors
+                    });
+                }
+
+                return Results.Ok(new { message = "Your password has been reset. You can now sign in." });
+            })
+            .AllowAnonymous()
+            .WithName("ResetPassword");
+    }
+    public record ForgotPasswordRequest(string Email);
+    public record ResetPasswordRequest(string Email, string Token, string NewPassword);
+    public record AddRoleRequest(string Role);
+    public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
     }
 }

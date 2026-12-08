@@ -56,6 +56,17 @@ namespace rukpokwufestivalapi.Domain.Entities
         public bool IsDisqualified { get; set; } = false; // True = disqualified, False = not disqualified
         public bool IsRejected { get; set; } = false; // True = rejected, False = not rejected
         public bool IsApproved { get; set; } = false; // True = approved, False = not approved*/
+        public bool IsFinalist { get; set; } = false;      // True = top finalist
+        public bool IsWinner { get; set; } = false;        // True = crowned winner
+        public string? WinnerTitle { get; set; }           // e.g. "Miss Rukpokwu 2026"
+        public string? RejectionReason { get; set; }
+        public string? RejectionDate { get; set; }
+        public string? DisqualificationReason { get; set; }
+        public string? DisqualificationDate { get; set; }
+
+        public string? WithdrawalReason { get; set; }
+        public string? WithdrawalDate { get; set; }
+
 
 
     }
