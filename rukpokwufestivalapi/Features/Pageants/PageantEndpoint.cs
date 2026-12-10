@@ -2,6 +2,7 @@
 using Amazon.DynamoDBv2.DocumentModel;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Domain.Entities;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +16,8 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Reflection.Metadata;
 using System.Security.AccessControl;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace rukpokwufestivalapi.Features.Pageants;
@@ -396,10 +399,14 @@ public static class PageantEndpoints
             }
 
             var contestants = all
+                .Where(a => string.Equals(a.Status, "Approved", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(a => a.IsFeatured)
                 .OrderByDescending(a => a.SubmittedAt)
+                .ThenByDescending(a => a.Votes)
                 .Select((a, index) => new
                 {
                     id = a.Id,
+                    userId = a.UserId,
                     name = a.FullName,
                     initial = string.Concat(
                     a.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -427,7 +434,7 @@ public static class PageantEndpoints
             .WithName("GetPublicContestants");
 
         // GET /api/pageant/contestants/{id} (Public: Dedicated Contestant Profile Page)
-        group.MapGet("/contestants/{id}", async ([FromRoute] string id, [FromServices] IDynamoDBContext dbContext) =>
+        group.MapGet("/contestants/{id}", async ([FromRoute] string id, [FromServices] IDynamoDBContext dbContext, ClaimsPrincipal user) =>
         {
             var a = await dbContext.LoadAsync<PageantApplication>(id);
             if (a is null) return Results.NotFound(new { message = "Contestant not found." });
@@ -436,6 +443,21 @@ public static class PageantEndpoints
                 a.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                     .Select(p => char.ToUpperInvariant(p[0]))
                     .Take(2));
+
+            var isApproved = string.Equals(a.Status, "Approved", StringComparison.OrdinalIgnoreCase);
+            if (!isApproved)
+            {
+                var currentUserId = user.FindFirstValue(ClaimTypes.NameIdentifier)
+                                    ?? user.FindFirstValue(JwtRegisteredClaimNames.Sub);
+                var isOwner = !string.IsNullOrWhiteSpace(currentUserId) &&
+                              string.Equals(a.UserId, currentUserId, StringComparison.OrdinalIgnoreCase);
+                var isOrganizer = user.IsInRole("Organizer") || user.IsInRole("ORGANIZER");
+
+                if (!isOwner && !isOrganizer)
+                {
+                    return Results.NotFound(new { message = "Contestant is not currently active." });
+                }
+            }
 
             if (string.IsNullOrWhiteSpace(a.ContestantNumber))
             {
@@ -717,6 +739,63 @@ public static class PageantEndpoints
             .DisableAntiforgery()
             .RequireAuthorization(policy => policy.RequireRole("Performer", "PERFORMER", "Organizer", "ORGANIZER"))
             .WithName("UpdateContestant");
+
+
+        app.MapPost("/api/paystack/webhook", async (
+            HttpRequest request,
+            IConfiguration config,
+            [FromServices] VoteContestantHandler voteHandler,
+            CancellationToken cancellationToken) =>
+        {
+            using var reader = new StreamReader(request.Body);
+            var rawBody = await reader.ReadToEndAsync(cancellationToken);
+
+            // 1. Verify Paystack HMAC-SHA512 signature
+            var secretKey = config["Paystack:SecretKey"];
+            var signature = request.Headers["x-paystack-signature"].FirstOrDefault();
+
+            if (string.IsNullOrWhiteSpace(secretKey) || string.IsNullOrWhiteSpace(signature))
+                return Results.Unauthorized();
+
+            using var hmac = new HMACSHA512(Encoding.UTF8.GetBytes(secretKey));
+            var expectedSig = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(rawBody))).ToLowerInvariant();
+
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(expectedSig),
+                    Encoding.UTF8.GetBytes(signature.ToLowerInvariant())))
+            {
+                return Results.Unauthorized();
+            }
+
+            // 2. Parse charge.success event
+            using var doc = JsonDocument.Parse(rawBody);
+            if (!doc.RootElement.TryGetProperty("event", out var evt) || evt.GetString() != "charge.success")
+                return Results.Ok();
+
+            var data = doc.RootElement.GetProperty("data");
+            var reference = data.GetProperty("reference").GetString();
+            if (string.IsNullOrWhiteSpace(reference) || !data.TryGetProperty("metadata", out var metadata))
+                return Results.Ok();
+
+            var contestantId = metadata.TryGetProperty("contestantId", out var cid) ? cid.GetString() : null;
+            var voteCount = metadata.TryGetProperty("voteCount", out var vc) && vc.TryGetInt32(out var parsedVotes)
+                ? parsedVotes
+                : 1;
+
+            if (string.IsNullOrWhiteSpace(contestantId) || voteCount <= 0)
+                return Results.Ok();
+
+            // 3. Reuse VoteContestantHandler (skips automatically if onSuccess already credited it)
+            await voteHandler.HandleAsync(
+                contestantId,
+                new VoteContestantRequest(reference, voteCount),
+                cancellationToken);
+
+            return Results.Ok();
+        })
+        .AllowAnonymous()
+        .WithName("PaystackWebhook");
+
 
 
     }

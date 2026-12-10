@@ -1,4 +1,6 @@
-﻿using Amazon.DynamoDBv2.DataModel;
+﻿using Amazon.DynamoDBv2;
+using Amazon.DynamoDBv2.DataModel;
+using Amazon.DynamoDBv2.Model;
 using rukpokwufestivalapi.Domain.Entities;
 using rukpokwufestivalapi.Entities;
 using System.Net.Http.Headers;
@@ -9,6 +11,7 @@ namespace rukpokwufestivalapi.Features.Pageants.VoteContestant;
 public class VoteContestantHandler
 {
     private readonly IDynamoDBContext _dbContext;
+    private readonly IAmazonDynamoDB _dynamoDb;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _configuration;
 
@@ -16,10 +19,12 @@ public class VoteContestantHandler
 
     public VoteContestantHandler(
         IDynamoDBContext dbContext,
+        IAmazonDynamoDB dynamoDb,
         IHttpClientFactory httpClientFactory,
         IConfiguration configuration)
     {
         _dbContext = dbContext;
+        _dynamoDb = dynamoDb;
         _httpClientFactory = httpClientFactory;
         _configuration = configuration;
     }
@@ -29,18 +34,24 @@ public class VoteContestantHandler
         VoteContestantRequest request,
         CancellationToken cancellationToken = default)
     {
-        // 1. Prevent replay/duplicate use of the same Paystack reference
-        var existingTx = await _dbContext.LoadAsync<VoteTransaction>(request.Reference, cancellationToken);
-        if (existingTx is not null)
-        {
-            return (false, StatusCodes.Status409Conflict, "This payment reference has already been credited.", null);
-        }
-
-        // 2. Load the contestant
+        // 1. Load the contestant first
         var contestant = await _dbContext.LoadAsync<PageantApplication>(contestantId, cancellationToken);
         if (contestant is null)
         {
             return (false, StatusCodes.Status404NotFound, "Contestant not found.", null);
+        }
+
+        // 2. Idempotency check: if webhook or an earlier call already credited this reference, return 200 OK
+        var existingTx = await _dbContext.LoadAsync<VoteTransaction>(request.Reference, cancellationToken);
+        if (existingTx is not null)
+        {
+            var alreadyCreditedResponse = new VoteContestantResponse(
+                ContestantId: contestant.Id,
+                Votes: contestant.Votes,
+                VotesAdded: existingTx.VotesAdded,
+                Message: $"Your {existingTx.VotesAdded} vote(s) for {contestant.FullName} have already been credited!"
+            );
+            return (true, StatusCodes.Status200OK, null, alreadyCreditedResponse);
         }
 
         // 3. Verify transaction directly with Paystack API
@@ -54,8 +65,8 @@ public class VoteContestantHandler
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secretKey);
 
         var verifyRes = await client.GetAsync(
-                $"https://api.paystack.co/transaction/verify/{Uri.EscapeDataString(request.Reference)}",
-                cancellationToken);
+            $"https://api.paystack.co/transaction/verify/{Uri.EscapeDataString(request.Reference)}",
+            cancellationToken);
 
         if (!verifyRes.IsSuccessStatusCode)
         {
@@ -79,7 +90,7 @@ public class VoteContestantHandler
             return (false, StatusCodes.Status400BadRequest, "Payment verification failed or amount mismatch.", null);
         }
 
-        // 4. Record transaction & increment contestant votes
+        // 4. Record transaction & atomically increment contestant votes
         await _dbContext.SaveAsync(new VoteTransaction
         {
             Reference = request.Reference,
@@ -90,12 +101,26 @@ public class VoteContestantHandler
             VerifiedAt = DateTime.UtcNow
         }, cancellationToken);
 
-        contestant.Votes += request.VoteCount;
-        await _dbContext.SaveAsync(contestant, cancellationToken);
+        var updateRes = await _dynamoDb.UpdateItemAsync(new UpdateItemRequest
+        {
+            TableName = "PageantApplications",
+            Key = new Dictionary<string, AttributeValue>
+            {
+                ["Id"] = new AttributeValue { S = contestant.Id }
+            },
+            UpdateExpression = "ADD Votes :inc",
+            ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+            {
+                [":inc"] = new AttributeValue { N = request.VoteCount.ToString() }
+            },
+            ReturnValues = ReturnValue.UPDATED_NEW
+        }, cancellationToken);
+
+        var updatedVotes = int.Parse(updateRes.Attributes["Votes"].N);
 
         var response = new VoteContestantResponse(
             ContestantId: contestant.Id,
-            Votes: contestant.Votes,
+            Votes: updatedVotes,
             VotesAdded: request.VoteCount,
             Message: $"Successfully added {request.VoteCount} vote(s) for {contestant.FullName}!"
         );

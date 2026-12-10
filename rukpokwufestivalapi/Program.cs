@@ -3,6 +3,7 @@ using Amazon.DynamoDBv2.DataModel;
 using Amazon.Runtime;
 using Application.Features.Authentication;
 using Application.Features.Authentication.PromoteOrganizer;
+using Application.Organizer.Requests;
 using Domain.Entities;
 using FluentValidation;
 using Infrastructure.Authentication;
@@ -21,6 +22,7 @@ using rukpokwufestivalapi.Features.Contestants;
 using rukpokwufestivalapi.Features.Festivals;
 using rukpokwufestivalapi.Features.Festivals.CreateFestivalEvent;
 using rukpokwufestivalapi.Features.Festivals.GetFestivalEvent;
+using rukpokwufestivalapi.Features.Organizer;
 using rukpokwufestivalapi.Features.PageantEditions;
 using rukpokwufestivalapi.Features.Pageants;
 using rukpokwufestivalapi.Features.Pageants.DeleteApplication;
@@ -189,9 +191,12 @@ builder.Services.AddScoped<IValidator<VoteContestantRequest>, VoteContestantVali
 builder.Services.AddScoped<PromoteOrganizerHandler>();
 builder.Services.AddScoped<IValidator<PromoteOrganizerRequest>, PromoteOrganizerValidator>();
 builder.Services.AddScoped<IEmailService, SendGridEmailService>();
-
-
-
+builder.Services.AddScoped<GetOrganizerOverviewHandler>();
+builder.Services.AddScoped<UpdateApplicationStatusHandler>();
+builder.Services.AddScoped<DeleteApplicationHandler>();
+builder.Services.AddScoped<ManageUserRolesHandler>();
+builder.Services.AddScoped<IValidator<ManageUserRolesRequest>, ManageUserRolesValidator>();
+builder.Services.AddScoped<IValidator<UpdateApplicationStatusRequest>, UpdateApplicationStatusValidator>();
 
 
 builder.Services.AddCors(options =>
@@ -270,8 +275,8 @@ app.UseAuthorization();
 app.MapFestivalEndpoints();
 app.MapAuthEndpoints();
 app.MapPageantEndpoints();
-//app.MapContestantEndpoints();
 app.MapPageantEditionEndpoints();
+app.MapOrganizerEndpoints();
 
 app.Run();
 
