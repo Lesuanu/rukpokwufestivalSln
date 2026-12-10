@@ -355,6 +355,10 @@ namespace rukpokwufestivalapi.Features.Authentication
                             </p>
                             <p style='font-size: 13px; color: #666;'>If you didn't request this, you can safely ignore this email.</p>
                         </div>"
+
+                                        https://91u6ds5j38.execute-api.us-east-1.amazonaws.com/api/auth/promote-organizer
+
+                                       Admin__SetupKey                                choose-a-strong-private-passphrase-here
                 );*/
 
                 return Results.Ok(new

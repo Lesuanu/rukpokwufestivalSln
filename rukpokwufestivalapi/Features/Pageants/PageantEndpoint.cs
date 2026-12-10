@@ -13,6 +13,7 @@ using rukpokwufestivalapi.Features.Pageants.PostApplication;
 using rukpokwufestivalapi.Features.Pageants.UpdateApplication;
 using rukpokwufestivalapi.Features.Pageants.VoteContestant;
 using System.IdentityModel.Tokens.Jwt;
+using System.Net.Http.Headers;
 using System.Reflection.Metadata;
 using System.Security.AccessControl;
 using System.Security.Claims;
@@ -796,9 +797,68 @@ public static class PageantEndpoints
         .AllowAnonymous()
         .WithName("PaystackWebhook");
 
+        // POST /api/pageant/contestants/{id}/initialize-vote
+        group.MapPost("/contestants/{id}/initialize-vote", async (
+            [FromRoute] string id,
+            [FromBody] InitializeVoteRequest request,
+            [FromServices] IDynamoDBContext dbContext,
+            [FromServices] IHttpClientFactory httpClientFactory,
+            IConfiguration config,
+            CancellationToken cancellationToken) =>
+        {
+            var contestant = await dbContext.LoadAsync<PageantApplication>(id, cancellationToken);
+            if (contestant is null)
+                return Results.NotFound(new { message = "Contestant not found." });
 
+            var voteCount = Math.Max(1, request.VoteCount);
+            var amountKobo = voteCount * 10_000L; // ₦100 per vote
+            var email = !string.IsNullOrWhiteSpace(request.Email) && request.Email.Contains('@')
+                ? request.Email.Trim()
+                : "payments@rufest.org";
 
+            var secretKey = config["Paystack:SecretKey"];
+            if (string.IsNullOrWhiteSpace(secretKey))
+                return Results.Problem("Paystack secret key is not configured.");
+
+            var frontendUrl = (config["Frontend:BaseUrl"] ?? "https://rufest.org").TrimEnd('/');
+            var reference = $"rufest_{contestant.Id}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
+
+            var client = httpClientFactory.CreateClient();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secretKey);
+
+            var payload = new
+            {
+                email,
+                amount = amountKobo,
+                currency = "NGN",
+                reference,
+                callback_url = $"{frontendUrl}/contestants/{contestant.Id}",
+                metadata = new
+                {
+                    contestantId = contestant.Id,
+                    contestantName = contestant.FullName,
+                    voteCount
+                }
+            };
+
+            var response = await client.PostAsJsonAsync(
+                "https://paystack.co",
+                payload,
+                cancellationToken);
+
+            var rawJson = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                return Results.BadRequest(new { message = "Could not start Paystack checkout.", details = rawJson });
+
+            using var doc = JsonDocument.Parse(rawJson);
+            var authUrl = doc.RootElement.GetProperty("data").GetProperty("authorization_url").GetString();
+
+            return Results.Ok(new { authorizationUrl = authUrl, reference });
+        })
+        .AllowAnonymous()
+        .WithName("InitializeContestantVote");
     }
+    public record InitializeVoteRequest(int VoteCount, string? Email);
     static List<string> NormalizeUrlList(List<string>? rawList)
     {
         var result = new List<string>();
