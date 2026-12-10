@@ -842,9 +842,9 @@ public static class PageantEndpoints
             };
 
             var response = await client.PostAsJsonAsync(
-                "https://paystack.co",
-                payload,
-                cancellationToken);
+                    "https://api.paystack.co/transaction/initialize",
+                    payload,
+                    cancellationToken);
 
             var rawJson = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
