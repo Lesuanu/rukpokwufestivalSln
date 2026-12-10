@@ -833,6 +833,7 @@ public static class PageantEndpoints
                 currency = "NGN",
                 reference,
                 callback_url = $"{frontendUrl}/contestants/{contestant.Id}",
+                channels = new[] { "bank_transfer", "bank", "ussd", "card", "qr" },
                 metadata = new
                 {
                     contestantId = contestant.Id,
