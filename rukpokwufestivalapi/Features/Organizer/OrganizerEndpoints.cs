@@ -1,11 +1,17 @@
-﻿using Amazon.DynamoDBv2.DataModel;
+﻿using Amazon.DynamoDBv2;
+using Amazon.DynamoDBv2.DataModel;
+using Amazon.DynamoDBv2.Model;
 using Application.Organizer.Requests;
 using Domain.Entities;
 using FluentValidation;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using rukpokwufestivalapi.Domain.Entities;
+using rukpokwufestivalapi.Entities;
 using System.IdentityModel.Tokens.Jwt;
+using System.Net.Http.Headers;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace rukpokwufestivalapi.Features.Organizer;
 
@@ -13,6 +19,7 @@ public static class OrganizerEndpoints
 {
     public record CreateOrganizerAccessRequest(string Phone, string? Department, string Reason);
     public record ReviewOrganizerAccessRequest(string Status);
+    public record UpdateEventStatusRequest(string Status, bool? IsManual = true);
     public static void MapOrganizerEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/organizer")
@@ -175,6 +182,154 @@ public static class OrganizerEndpoints
             return Results.Ok(new { message = $"Request {reqItem.Status.ToLower()} for {reqItem.FullName}." });
         })
         .WithName("ReviewOrganizerRequest");
+
+        // POST /api/organizer/reconcile-votes
+        group.MapPost("/reconcile-votes", async (
+            [FromServices] IDynamoDBContext dbContext,
+            [FromServices] IAmazonDynamoDB dynamoDb,
+            [FromServices] IHttpClientFactory httpClientFactory,
+            IConfiguration config,
+            CancellationToken cancellationToken) =>
+        {
+            var secretKey = config["Paystack:SecretKey"];
+            if (string.IsNullOrWhiteSpace(secretKey))
+                return Results.Problem("Paystack:SecretKey is not configured.");
+
+            var client = httpClientFactory.CreateClient();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secretKey);
+
+            // Fetch up to 100 successful transactions from Paystack
+            var res = await client.GetAsync(
+                "https://api.paystack.co/transaction?status=success&perPage=100",
+                cancellationToken);
+
+            if (!res.IsSuccessStatusCode)
+                return Results.BadRequest(new { message = "Could not fetch transactions from Paystack." });
+
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+            var txArray = doc.RootElement.GetProperty("data");
+
+            int creditedCount = 0;
+            int totalVotesRecovered = 0;
+            var details = new List<string>();
+
+            foreach (var tx in txArray.EnumerateArray())
+            {
+                var reference = tx.GetProperty("reference").GetString();
+                if (string.IsNullOrWhiteSpace(reference)) continue;
+
+                // 1. Skip if already credited in VoteTransactions
+                var alreadyProcessed = await dbContext.LoadAsync<VoteTransaction>(reference, cancellationToken);
+                if (alreadyProcessed is not null) continue;
+
+                // 2. Extract contestantId & voteCount from metadata (or parse from reference rufest_{id}_{ts})
+                string? contestantId = null;
+                int voteCount = 0;
+
+                if (tx.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Object)
+                {
+                    if (meta.TryGetProperty("contestantId", out var cidProp))
+                        contestantId = cidProp.GetString();
+
+                    if (meta.TryGetProperty("voteCount", out var vcProp))
+                    {
+                        if (vcProp.ValueKind == JsonValueKind.Number) voteCount = vcProp.GetInt32();
+                        else if (vcProp.ValueKind == JsonValueKind.String) int.TryParse(vcProp.GetString(), out voteCount);
+                    }
+                }
+
+                // Fallback: parse contestantId from reference ("rufest_{contestantId}_{timestamp}")
+                if (string.IsNullOrWhiteSpace(contestantId) && reference.StartsWith("rufest_"))
+                {
+                    var parts = reference.Split('_');
+                    if (parts.Length >= 3) contestantId = parts[1];
+                }
+
+                var amountKobo = tx.GetProperty("amount").GetInt64();
+                if (voteCount <= 0)
+                    voteCount = (int)(amountKobo / 10_000L); // ₦100 = 10,000 kobo per vote
+
+                if (string.IsNullOrWhiteSpace(contestantId) || voteCount <= 0) continue;
+
+                var contestant = await dbContext.LoadAsync<PageantApplication>(contestantId, cancellationToken);
+                if (contestant is null) continue;
+
+                var voterEmail = tx.TryGetProperty("customer", out var cust) && cust.TryGetProperty("email", out var em)
+                    ? em.GetString() ?? string.Empty
+                    : string.Empty;
+
+                // 3. Save VoteTransaction record so it can never be double-counted
+                await dbContext.SaveAsync(new VoteTransaction
+                {
+                    Reference = reference,
+                    ContestantId = contestant.Id,
+                    VotesAdded = voteCount,
+                    AmountPaidKobo = amountKobo,
+                    VoterEmail = voterEmail,
+                    VerifiedAt = DateTime.UtcNow
+                }, cancellationToken);
+
+                // 4. Atomically add missed votes to PageantApplications
+                await dynamoDb.UpdateItemAsync(new UpdateItemRequest
+                {
+                    TableName = "PageantApplications",
+                    Key = new Dictionary<string, AttributeValue>
+                    {
+                        ["Id"] = new AttributeValue { S = contestant.Id }
+                    },
+                    UpdateExpression = "ADD Votes :inc",
+                    ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                    {
+                        [":inc"] = new AttributeValue { N = voteCount.ToString() }
+                    }
+                }, cancellationToken);
+
+                creditedCount++;
+                totalVotesRecovered += voteCount;
+                details.Add($"{contestant.FullName}: +{voteCount} vote(s) ({reference})");
+            }
+
+            return Results.Ok(new
+            {
+                message = creditedCount == 0
+                    ? "All Paystack transactions are already up to date!"
+                    : $"Recovered {totalVotesRecovered} vote(s) across {creditedCount} missed transaction(s).",
+                creditedCount,
+                totalVotesRecovered,
+                details
+            });
+        })
+        .WithName("ReconcilePaystackVotes");
+
+        group.MapPatch("/events/{id}/status", async (
+            [FromRoute] string id,
+            [FromBody] UpdateEventStatusRequest request,
+            [FromServices] IDynamoDBContext dbContext) =>
+                {
+                    var allowed = new[] { "NotStarted", "InProgress", "Completed" };
+                    var matched = allowed.FirstOrDefault(s =>
+                        string.Equals(s, request.Status?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                    if (matched is null)
+                        return Results.BadRequest(new { message = "Status must be NotStarted, InProgress, or Completed." });
+
+                    var ev = await dbContext.LoadAsync<FestivalEvent>(id);
+                    if (ev is null)
+                        return Results.NotFound(new { message = "Event not found." });
+
+                    ev.Status = matched;
+                    ev.IsManualStatus = request.IsManual ?? true;
+
+                    await dbContext.SaveAsync(ev);
+
+                    return Results.Ok(new
+                    {
+                        message = $"{ev.Title} marked as {matched}.",
+                        status = ev.Status,
+                        isManualStatus = ev.IsManualStatus
+                    });
+                })
+        .WithName("UpdateEventStatus");
 
     }
 }

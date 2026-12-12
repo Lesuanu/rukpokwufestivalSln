@@ -10,6 +10,7 @@ using Infrastructure.Authentication;
 using Infrastructure.DynamoDb.Repositories;
 using Infrastructure.Identity;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -19,6 +20,11 @@ using rukpokwufestivalapi.Features.Authentication;
 using rukpokwufestivalapi.Features.Authentication.Register;
 using rukpokwufestivalapi.Features.Authentication.Services;
 using rukpokwufestivalapi.Features.Contestants;
+using rukpokwufestivalapi.Features.FestivalEvents;
+using rukpokwufestivalapi.Features.FestivalEvents.CreateFestivalEvent;
+using rukpokwufestivalapi.Features.FestivalEvents.DeleteFestivalEvent;
+using rukpokwufestivalapi.Features.FestivalEvents.GetFestivalEvent;
+using rukpokwufestivalapi.Features.FestivalEvents.UpdateFestivalEvent;
 using rukpokwufestivalapi.Features.Festivals;
 using rukpokwufestivalapi.Features.Festivals.CreateFestivalEvent;
 using rukpokwufestivalapi.Features.Festivals.GetFestivalEvent;
@@ -163,7 +169,6 @@ builder.Services.AddAuthentication(options =>
 
 // 4. Add Authorization
 builder.Services.AddAuthorization();
-
 // 5. Register your custom services
 builder.Services.AddAWSService<Amazon.S3.IAmazonS3>();
 builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
@@ -197,6 +202,13 @@ builder.Services.AddScoped<DeleteApplicationHandler>();
 builder.Services.AddScoped<ManageUserRolesHandler>();
 builder.Services.AddScoped<IValidator<ManageUserRolesRequest>, ManageUserRolesValidator>();
 builder.Services.AddScoped<IValidator<UpdateApplicationStatusRequest>, UpdateApplicationStatusValidator>();
+builder.Services.AddScoped<IValidator<CreateEventRequest>, CreateEventValidator>();
+builder.Services.AddScoped<IValidator<UpdateEventRequest>, UpdateEventValidator>();
+builder.Services.AddScoped<CreateFestivalEventHandlers>();
+builder.Services.AddScoped<DeleteFestivalEventHandlers>();
+builder.Services.AddScoped<UpdateFestivalEventHandlers>();
+builder.Services.AddScoped<GetFestivalEventHandlers>();
+builder.Services.AddScoped<SeedEventHandler>();
 
 
 builder.Services.AddCors(options =>
@@ -277,6 +289,7 @@ app.MapAuthEndpoints();
 app.MapPageantEndpoints();
 app.MapPageantEditionEndpoints();
 app.MapOrganizerEndpoints();
+app.MapEventEndpoints();
 
 app.Run();
 
