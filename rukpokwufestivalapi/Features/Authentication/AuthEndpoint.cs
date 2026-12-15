@@ -11,7 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using rukpokwufestivalapi.Domain.Authentication;
 using rukpokwufestivalapi.Features.Authentication.Login;
-using rukpokwufestivalapi.Features.Authentication.Services;
+using rukpokwufestivalapi.Features.Services;
 using Stripe.Forwarding;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;

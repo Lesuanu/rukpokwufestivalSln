@@ -1,6 +1,7 @@
 using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.DataModel;
 using Amazon.Runtime;
+using API.Endpoints;
 using Application.Features.Authentication;
 using Application.Features.Authentication.PromoteOrganizer;
 using Application.Organizer.Requests;
@@ -18,7 +19,6 @@ using rukpokwufestivalapi.Domain.Authentication;
 using rukpokwufestivalapi.Domain.Repositories;
 using rukpokwufestivalapi.Features.Authentication;
 using rukpokwufestivalapi.Features.Authentication.Register;
-using rukpokwufestivalapi.Features.Authentication.Services;
 using rukpokwufestivalapi.Features.Contestants;
 using rukpokwufestivalapi.Features.FestivalEvents;
 using rukpokwufestivalapi.Features.FestivalEvents.CreateFestivalEvent;
@@ -28,6 +28,8 @@ using rukpokwufestivalapi.Features.FestivalEvents.UpdateFestivalEvent;
 using rukpokwufestivalapi.Features.Festivals;
 using rukpokwufestivalapi.Features.Festivals.CreateFestivalEvent;
 using rukpokwufestivalapi.Features.Festivals.GetFestivalEvent;
+using rukpokwufestivalapi.Features.LineUp;
+using rukpokwufestivalapi.Features.NewsLetter;
 using rukpokwufestivalapi.Features.Organizer;
 using rukpokwufestivalapi.Features.PageantEditions;
 using rukpokwufestivalapi.Features.Pageants;
@@ -36,7 +38,12 @@ using rukpokwufestivalapi.Features.Pageants.GetApplications;
 using rukpokwufestivalapi.Features.Pageants.PostApplication;
 using rukpokwufestivalapi.Features.Pageants.UpdateApplication;
 using rukpokwufestivalapi.Features.Pageants.VoteContestant;
+using rukpokwufestivalapi.Features.Services;
+using rukpokwufestivalapi.Features.Tickets;
+using rukpokwufestivalapi.Features.Vendors;
+using rukpokwufestivalapi.Features.Vendors.VendorsOrder;
 using rukpokwufestivalapi.Infrastructure.Authentication;
+using rukpokwufestivalapi.Infrastructure.Email;
 using Stripe;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
@@ -195,7 +202,7 @@ builder.Services.AddScoped<VoteContestantHandler>();
 builder.Services.AddScoped<IValidator<VoteContestantRequest>, VoteContestantValidator>();
 builder.Services.AddScoped<PromoteOrganizerHandler>();
 builder.Services.AddScoped<IValidator<PromoteOrganizerRequest>, PromoteOrganizerValidator>();
-builder.Services.AddScoped<IEmailService, SendGridEmailService>();
+builder.Services.AddHttpClient<IEmailService, BrevoEmailService>();
 builder.Services.AddScoped<GetOrganizerOverviewHandler>();
 builder.Services.AddScoped<UpdateApplicationStatusHandler>();
 builder.Services.AddScoped<DeleteApplicationHandler>();
@@ -209,6 +216,17 @@ builder.Services.AddScoped<DeleteFestivalEventHandlers>();
 builder.Services.AddScoped<UpdateFestivalEventHandlers>();
 builder.Services.AddScoped<GetFestivalEventHandlers>();
 builder.Services.AddScoped<SeedEventHandler>();
+builder.Services.AddScoped<TicketTierHandlers>();
+builder.Services.AddScoped<TicketOrderHandlers>();
+builder.Services.AddScoped<IValidator<UpsertTicketTierRequest>, UpsertTicketTierValidator>();
+builder.Services.AddScoped<IValidator<CreateTicketOrderRequest>, CreateTicketOrderValidator>();
+builder.Services.AddScoped<SubscribeNewsletterHandler>();
+builder.Services.AddScoped<NewsletterBroadcastHandler>();
+builder.Services.AddScoped<LineupHandlers>();
+builder.Services.AddScoped<IValidator<SubmitLineupApplicationRequest>, SubmitLineupApplicationValidator>();
+builder.Services.AddScoped<VendorHandlers>();
+builder.Services.AddScoped<VendorOrderHandlers>();
+builder.Services.AddScoped<IValidator<SubmitVendorApplicationRequest>, SubmitVendorApplicationValidator>();
 
 
 builder.Services.AddCors(options =>
@@ -290,6 +308,23 @@ app.MapPageantEndpoints();
 app.MapPageantEditionEndpoints();
 app.MapOrganizerEndpoints();
 app.MapEventEndpoints();
+app.MapTicketEndpoints();
+app.MapLineupEndpoints();
+app.MapVendorEndpoints();
+app.MapVendorOrderEndpoints();
+app.MapPost("/api/newsletter/subscribe", async (
+    SubscribeRequest request,
+    SubscribeNewsletterHandler handler) =>
+{
+    try
+    {
+        var result = await handler.HandleAsync(request);
+        return Results.Ok(result);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { message = ex.Message });
+    }
+});
 
 app.Run();
-

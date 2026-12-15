@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using rukpokwufestivalapi.Domain.Entities;
 using rukpokwufestivalapi.Entities;
+using rukpokwufestivalapi.Features.NewsLetter;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -23,6 +24,9 @@ public static class OrganizerEndpoints
     public static void MapOrganizerEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/organizer")
+            .RequireAuthorization(policy => policy.RequireRole("Organizer", "ORGANIZER"));
+
+        var newsletterGroup = app.MapGroup("/api/organizer/newsletter")
             .RequireAuthorization(policy => policy.RequireRole("Organizer", "ORGANIZER"));
 
         // 1. GET /api/organizer/overview
@@ -330,6 +334,18 @@ public static class OrganizerEndpoints
                     });
                 })
         .WithName("UpdateEventStatus");
+
+        newsletterGroup.MapGet("/subscribers", async (
+            [FromServices] NewsletterBroadcastHandler handler) =>
+            Results.Ok(await handler.GetSubscribersAsync()));
+
+        newsletterGroup.MapPost("/broadcast", async (
+            [FromBody] BroadcastNewsletterRequest request,
+            [FromServices] NewsletterBroadcastHandler handler) =>
+        {
+            var result = await handler.BroadcastAsync(request);
+            return result.Success ? Results.Ok(result) : Results.BadRequest(result);
+        });
 
     }
 }

@@ -1,4 +1,4 @@
-﻿using rukpokwufestivalapi.Features.Authentication.Services;
+﻿using rukpokwufestivalapi.Features.Services;
 using SendGrid;
 using SendGrid.Helpers.Mail;
 using System.Net.Mail;
@@ -12,6 +12,11 @@ public class SendGridEmailService : IEmailService
     {
         _apiKey = config["SendGrid:ApiKey"]!;
         _fromEmail = config["SendGrid:FromEmail"]!;
+    }
+
+    public Task SendEmailAsync(string to, string subject, string htmlBody)
+    {
+        throw new NotImplementedException();
     }
 
     public async Task SendPasswordResetEmailAsync(string toEmail, string resetLink)

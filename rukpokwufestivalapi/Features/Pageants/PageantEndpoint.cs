@@ -12,6 +12,8 @@ using rukpokwufestivalapi.Features.Pageants.GetApplications;
 using rukpokwufestivalapi.Features.Pageants.PostApplication;
 using rukpokwufestivalapi.Features.Pageants.UpdateApplication;
 using rukpokwufestivalapi.Features.Pageants.VoteContestant;
+using rukpokwufestivalapi.Features.Tickets;
+using rukpokwufestivalapi.Features.Vendors;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Reflection.Metadata;
@@ -746,6 +748,8 @@ public static class PageantEndpoints
             HttpRequest request,
             IConfiguration config,
             [FromServices] VoteContestantHandler voteHandler,
+            [FromServices] TicketOrderHandlers ticketOrderHandlers,
+            [FromServices] VendorHandlers vendorHandlers,
             CancellationToken cancellationToken) =>
         {
             using var reader = new StreamReader(request.Body);
@@ -777,6 +781,20 @@ public static class PageantEndpoints
             var reference = data.GetProperty("reference").GetString();
             if (string.IsNullOrWhiteSpace(reference) || !data.TryGetProperty("metadata", out var metadata))
                 return Results.Ok();
+
+            // 1. Ticket order payment (RUF-TKT-...)
+            if (reference.StartsWith("RUF-TKT-", StringComparison.OrdinalIgnoreCase))
+            {
+                await ticketOrderHandlers.VerifyOrderPaymentAsync(reference);
+                return Results.Ok();
+            }
+
+            if (reference.StartsWith("RUF-VND-", StringComparison.OrdinalIgnoreCase))
+            {
+                await vendorHandlers.VerifyStallPaymentAsync(reference);
+                return Results.Ok();
+            }
+
 
             var contestantId = metadata.TryGetProperty("contestantId", out var cid) ? cid.GetString() : null;
             var voteCount = metadata.TryGetProperty("voteCount", out var vc) && vc.TryGetInt32(out var parsedVotes)

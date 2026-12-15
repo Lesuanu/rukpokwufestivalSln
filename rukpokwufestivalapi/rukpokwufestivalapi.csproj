@@ -44,10 +44,6 @@
   <ItemGroup>
     <Folder Include="Features\Authentication\Logout\" />
     <Folder Include="Features\Organizer\PostOrganizer\" />
-    <Folder Include="Features\Tickets\ListTickets\" />
-    <Folder Include="Features\Tickets\CancleTicket\" />
-    <Folder Include="Features\Tickets\ValidateTicket\" />
-    <Folder Include="Features\Tickets\PurchaseTicket\" />
   </ItemGroup>
 
 </Project>
