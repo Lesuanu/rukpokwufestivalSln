@@ -278,7 +278,7 @@ public class VendorHandlers
             currency = "NGN",
             reference,
             callback_url = $"{frontendUrl}/vendor/details?reference={reference}",
-            channels = new[] { "bank_transfer", "bank", "ussd", "qr", "card" },
+            channels = new[] { "bank_transfer", "bank", "ussd", "qr"},
             metadata = new
             {
                 type = "vendor_stall_fee",

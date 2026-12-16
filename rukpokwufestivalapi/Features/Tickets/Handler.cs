@@ -250,7 +250,7 @@ public class TicketOrderHandlers
                 currency = "NGN",
                 reference = orderRef,
                 callback_url = $"{frontendUrl}/tickets?reference={orderRef}",
-                channels = new[] { "bank_transfer", "bank", "ussd", "qr", "card" },
+                channels = new[] { "bank_transfer", "bank", "ussd", "qr" },
                 metadata = new
                 {
                     type = "ticket_order",
